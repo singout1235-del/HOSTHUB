@@ -1,209 +1,368 @@
 
 --[[
-    AUTO AIM - HEAD ONLY
-    Roblox Studio LocalScript
-    Place inside StarterPlayerScripts
+    RIVALS-STYLE TARGET LOCK
+    For your own Roblox Studio PvP game
+
+    Features:
+    - Toggle ON/OFF
+    - Movable purple UI
+    - Mobile + PC
+    - Player target selection
+    - Head target point
+    - FOV circle
+    - Smooth camera tracking
+    - No team check
+    - Automatically drops dead/invalid targets
 ]]
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
-local player = Players.LocalPlayer
-local camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
 
+--========================
 -- SETTINGS
-local AIM_ENABLED = false
-local AIM_RANGE = 300
-local AIM_FOV = 150
+--========================
+
+local Enabled = false
+
+local MAX_DISTANCE = 500
+local FOV_RADIUS = 180
 local SMOOTHNESS = 0.18
+
 local TARGET_PART = "Head"
+local REQUIRE_VISIBLE = false
 
+--========================
 -- GUI
-local gui = Instance.new("ScreenGui")
-gui.Name = "HeadAutoAim"
-gui.ResetOnSpawn = false
-gui.Parent = player:WaitForChild("PlayerGui")
+--========================
 
--- Main button
-local button = Instance.new("TextButton")
-button.Name = "AimButton"
-button.Size = UDim2.fromOffset(125, 48)
-button.Position = UDim2.new(0.7, 0, 0.65, 0)
-button.BackgroundColor3 = Color3.fromRGB(170, 35, 45)
-button.Text = "AIM : OFF"
-button.TextColor3 = Color3.new(1, 1, 1)
-button.TextSize = 17
-button.Font = Enum.Font.GothamBold
-button.Active = true
-button.Parent = gui
+local GUI = Instance.new("ScreenGui")
+GUI.Name = "TargetLockUI"
+GUI.ResetOnSpawn = false
+GUI.IgnoreGuiInset = true
+GUI.DisplayOrder = 100
+GUI.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 12)
-corner.Parent = button
+-- Toggle button
+local Button = Instance.new("TextButton")
+Button.Name = "LockButton"
+Button.Size = UDim2.fromOffset(135, 50)
+Button.Position = UDim2.new(0.72, 0, 0.68, 0)
+Button.BackgroundColor3 = Color3.fromRGB(35, 20, 55)
+Button.Text = "LOCK : OFF"
+Button.TextColor3 = Color3.new(1, 1, 1)
+Button.TextSize = 17
+Button.Font = Enum.Font.GothamBold
+Button.Active = true
+Button.AutoButtonColor = false
+Button.Parent = GUI
 
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(160, 100, 255)
-stroke.Thickness = 2
-stroke.Parent = button
+local ButtonCorner = Instance.new("UICorner")
+ButtonCorner.CornerRadius = UDim.new(0, 12)
+ButtonCorner.Parent = Button
 
--- FOV Circle
-local circle = Instance.new("Frame")
-circle.Name = "FOVCircle"
-circle.Size = UDim2.fromOffset(AIM_FOV * 2, AIM_FOV * 2)
-circle.AnchorPoint = Vector2.new(0.5, 0.5)
-circle.Position = UDim2.fromScale(0.5, 0.5)
-circle.BackgroundTransparency = 1
-circle.Visible = false
-circle.Parent = gui
+local ButtonStroke = Instance.new("UIStroke")
+ButtonStroke.Color = Color3.fromRGB(170, 80, 255)
+ButtonStroke.Thickness = 2
+ButtonStroke.Parent = Button
 
-local circleCorner = Instance.new("UICorner")
-circleCorner.CornerRadius = UDim.new(1, 0)
-circleCorner.Parent = circle
+-- FOV circle
+local Circle = Instance.new("Frame")
+Circle.Name = "FOVCircle"
+Circle.Size = UDim2.fromOffset(FOV_RADIUS * 2, FOV_RADIUS * 2)
+Circle.AnchorPoint = Vector2.new(0.5, 0.5)
+Circle.Position = UDim2.fromScale(0.5, 0.5)
+Circle.BackgroundTransparency = 1
+Circle.Visible = false
+Circle.Parent = GUI
 
-local circleStroke = Instance.new("UIStroke")
-circleStroke.Color = Color3.fromRGB(170, 80, 255)
-circleStroke.Thickness = 2
-circleStroke.Transparency = 0.2
-circleStroke.Parent = circle
+local CircleCorner = Instance.new("UICorner")
+CircleCorner.CornerRadius = UDim.new(1, 0)
+CircleCorner.Parent = Circle
 
--- DRAG BUTTON
-local dragging = false
-local dragStart
-local startPosition
-local moved = false
+local CircleStroke = Instance.new("UIStroke")
+CircleStroke.Color = Color3.fromRGB(170, 80, 255)
+CircleStroke.Thickness = 2
+CircleStroke.Transparency = 0.2
+CircleStroke.Parent = Circle
 
-button.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
+-- Target indicator
+local TargetIndicator = Instance.new("Frame")
+TargetIndicator.Name = "TargetIndicator"
+TargetIndicator.Size = UDim2.fromOffset(30, 30)
+TargetIndicator.AnchorPoint = Vector2.new(0.5, 0.5)
+TargetIndicator.BackgroundTransparency = 1
+TargetIndicator.Visible = false
+TargetIndicator.Parent = GUI
 
-        dragging = true
-        moved = false
-        dragStart = input.Position
-        startPosition = button.Position
+local IndicatorCorner = Instance.new("UICorner")
+IndicatorCorner.CornerRadius = UDim.new(1, 0)
+IndicatorCorner.Parent = TargetIndicator
+
+local IndicatorStroke = Instance.new("UIStroke")
+IndicatorStroke.Color = Color3.fromRGB(255, 70, 100)
+IndicatorStroke.Thickness = 2
+IndicatorStroke.Parent = TargetIndicator
+
+--========================
+-- BUTTON DRAGGING
+--========================
+
+local Dragging = false
+local DragStart
+local StartPosition
+local DragInput
+local WasDragged = false
+
+Button.InputBegan:Connect(function(Input)
+    if Input.UserInputType == Enum.UserInputType.MouseButton1
+        or Input.UserInputType == Enum.UserInputType.Touch then
+
+        Dragging = true
+        WasDragged = false
+
+        DragStart = Input.Position
+        StartPosition = Button.Position
+
+        Input.Changed:Connect(function()
+            if Input.UserInputState == Enum.UserInputState.End then
+                Dragging = false
+            end
+        end)
     end
 end)
 
-UserInputService.InputChanged:Connect(function(input)
-    if dragging and (
-        input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch
-    ) then
+Button.InputChanged:Connect(function(Input)
+    if Input.UserInputType == Enum.UserInputType.MouseMovement
+        or Input.UserInputType == Enum.UserInputType.Touch then
 
-        local delta = input.Position - dragStart
+        DragInput = Input
+    end
+end)
 
-        if delta.Magnitude > 5 then
-            moved = true
+UserInputService.InputChanged:Connect(function(Input)
+    if Dragging and Input == DragInput then
+        local Delta = Input.Position - DragStart
+
+        if Delta.Magnitude > 5 then
+            WasDragged = true
         end
 
-        button.Position = UDim2.new(
-            startPosition.X.Scale,
-            startPosition.X.Offset + delta.X,
-            startPosition.Y.Scale,
-            startPosition.Y.Offset + delta.Y
+        Button.Position = UDim2.new(
+            StartPosition.X.Scale,
+            StartPosition.X.Offset + Delta.X,
+            StartPosition.Y.Scale,
+            StartPosition.Y.Offset + Delta.Y
         )
     end
 end)
 
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = false
-    end
-end)
-
+--========================
 -- TOGGLE
-button.Activated:Connect(function()
-    if moved then
-        moved = false
+--========================
+
+local function UpdateUI()
+    if Enabled then
+        Button.Text = "LOCK : ON"
+        Button.BackgroundColor3 = Color3.fromRGB(100, 40, 170)
+        Circle.Visible = true
+    else
+        Button.Text = "LOCK : OFF"
+        Button.BackgroundColor3 = Color3.fromRGB(35, 20, 55)
+        Circle.Visible = false
+        TargetIndicator.Visible = false
+    end
+end
+
+Button.Activated:Connect(function()
+    if WasDragged then
+        WasDragged = false
         return
     end
 
-    AIM_ENABLED = not AIM_ENABLED
-
-    if AIM_ENABLED then
-        button.Text = "AIM : ON"
-        button.BackgroundColor3 = Color3.fromRGB(35, 170, 80)
-        circle.Visible = true
-    else
-        button.Text = "AIM : OFF"
-        button.BackgroundColor3 = Color3.fromRGB(170, 35, 45)
-        circle.Visible = false
-    end
+    Enabled = not Enabled
+    UpdateUI()
 end)
 
--- FIND NEAREST NPC HEAD
-local function getNearestNPC()
-    local nearestHead = nil
-    local shortestDistance = AIM_RANGE
-    local screenCenter = camera.ViewportSize / 2
+--========================
+-- TARGET VALIDATION
+--========================
 
-    for _, model in ipairs(workspace:GetChildren()) do
+local function GetCharacter(Player)
+    if Player == LocalPlayer then
+        return nil
+    end
 
-        if model:IsA("Model")
-            and model ~= player.Character then
+    local Character = Player.Character
+    if not Character then
+        return nil
+    end
 
-            local humanoid = model:FindFirstChildOfClass("Humanoid")
-            local head = model:FindFirstChild(TARGET_PART)
+    local Humanoid = Character:FindFirstChildOfClass("Humanoid")
+    local TargetPart = Character:FindFirstChild(TARGET_PART)
 
-            if humanoid and humanoid.Health > 0
-                and head and head:IsA("BasePart") then
+    if not Humanoid or Humanoid.Health <= 0 then
+        return nil
+    end
 
-                local distance =
-                    (camera.CFrame.Position - head.Position).Magnitude
+    if not TargetPart or not TargetPart:IsA("BasePart") then
+        return nil
+    end
 
-                local screenPosition, onScreen =
-                    camera:WorldToViewportPoint(head.Position)
+    return Character, Humanoid, TargetPart
+end
 
-                local screenDistance =
-                    (Vector2.new(screenPosition.X, screenPosition.Y)
-                    - screenCenter).Magnitude
+--========================
+-- VISIBILITY CHECK
+--========================
 
-                if onScreen
-                    and distance < shortestDistance
-                    and screenDistance <= AIM_FOV then
+local function IsVisible(TargetPart)
+    if not REQUIRE_VISIBLE then
+        return true
+    end
 
-                    shortestDistance = distance
-                    nearestHead = head
+    local Character = LocalPlayer.Character
+    if not Character then
+        return false
+    end
+
+    local Origin = Camera.CFrame.Position
+    local Direction = TargetPart.Position - Origin
+
+    local Params = RaycastParams.new()
+    Params.FilterType = Enum.RaycastFilterType.Exclude
+    Params.FilterDescendantsInstances = {Character}
+    Params.IgnoreWater = true
+
+    local Result = workspace:Raycast(Origin, Direction, Params)
+
+    if Result then
+        return Result.Instance:IsDescendantOf(TargetPart.Parent)
+    end
+
+    return true
+end
+
+--========================
+-- TARGET SELECTION
+--========================
+
+local CurrentTarget = nil
+
+local function FindTarget()
+    Camera = workspace.CurrentCamera
+
+    if not Camera then
+        return nil
+    end
+
+    local Viewport = Camera.ViewportSize
+    local Center = Vector2.new(Viewport.X / 2, Viewport.Y / 2)
+
+    local BestPlayer = nil
+    local BestScreenDistance = FOV_RADIUS
+
+    for _, Player in ipairs(Players:GetPlayers()) do
+        if Player ~= LocalPlayer then
+
+            local Character, Humanoid, Head = GetCharacter(Player)
+
+            if Character and Head then
+                local WorldDistance =
+                    (Camera.CFrame.Position - Head.Position).Magnitude
+
+                if WorldDistance <= MAX_DISTANCE and IsVisible(Head) then
+                    local ScreenPosition, OnScreen =
+                        Camera:WorldToViewportPoint(Head.Position)
+
+                    if OnScreen then
+                        local ScreenDistance =
+                            (Vector2.new(
+                                ScreenPosition.X,
+                                ScreenPosition.Y
+                            ) - Center).Magnitude
+
+                        if ScreenDistance < BestScreenDistance then
+                            BestScreenDistance = ScreenDistance
+                            BestPlayer = Player
+                        end
+                    end
                 end
             end
         end
     end
 
-    return nearestHead
+    return BestPlayer
 end
 
--- AIM LOOP
-RunService:BindToRenderStep(
-    "HeadAutoAim",
-    Enum.RenderPriority.Camera.Value + 1,
-    function()
-        camera = workspace.CurrentCamera
+--========================
+-- UPDATE
+--========================
 
-        if not AIM_ENABLED then
+RunService:BindToRenderStep(
+    "TargetLockCamera",
+    Enum.RenderPriority.Camera.Value + 1,
+    function(DeltaTime)
+
+        Camera = workspace.CurrentCamera
+
+        if not Enabled or not Camera then
+            CurrentTarget = nil
+            TargetIndicator.Visible = false
             return
         end
 
-        local target = getNearestNPC()
+        CurrentTarget = FindTarget()
 
-        if target and target.Parent then
-
-            local targetCFrame = CFrame.lookAt(
-                camera.CFrame.Position,
-                target.Position
-            )
-
-            camera.CFrame = camera.CFrame:Lerp(
-                targetCFrame,
-                SMOOTHNESS
-            )
+        if not CurrentTarget then
+            TargetIndicator.Visible = false
+            return
         end
+
+        local Character, Humanoid, Head = GetCharacter(CurrentTarget)
+
+        if not Head then
+            TargetIndicator.Visible = false
+            CurrentTarget = nil
+            return
+        end
+
+        -- Update target indicator
+        local ScreenPosition, OnScreen =
+            Camera:WorldToViewportPoint(Head.Position)
+
+        TargetIndicator.Position = UDim2.fromOffset(
+            ScreenPosition.X,
+            ScreenPosition.Y
+        )
+
+        TargetIndicator.Visible = OnScreen
+
+        -- Smooth camera target tracking
+        local AimCFrame = CFrame.lookAt(
+            Camera.CFrame.Position,
+            Head.Position
+        )
+
+        local Alpha = math.clamp(
+            SMOOTHNESS * 60 * DeltaTime,
+            0,
+            1
+        )
+
+        Camera.CFrame = Camera.CFrame:Lerp(AimCFrame, Alpha)
     end
 )
 
+--========================
 -- CLEANUP
+--========================
+
 script.Destroying:Connect(function()
-    RunService:UnbindFromRenderStep("HeadAutoAim")
+    RunService:UnbindFromRenderStep("TargetLockCamera")
 end)
 
-print("Head Auto Aim Loaded!")
+print("Target Lock UI Loaded")
